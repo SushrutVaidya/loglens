@@ -235,6 +235,15 @@ final class LogParser {
         String pid = m.group(4);
         String body = m.group(5);
 
+        // Reject false positives where the "ident" looks like a timestamp fragment
+        // (e.g., "00" from "00:00:00.000000") and the body continues the timestamp.
+        // This happens with docker -t / kubectl --timestamps lines that contain
+        // klog, logfmt, or JSON payloads.
+        if (ident != null && ident.matches("\\d{2}") && body != null
+                && body.matches("\\d{2}:\\d{2}[:.].*")) {
+            return null;
+        }
+
         Map<String, Object> extras = new LinkedHashMap<>();
         Level level;
         String message;
@@ -246,6 +255,14 @@ final class LogParser {
             level = inner.level;
             message = inner.message;
             requestId = inner.requestId;
+            // If the payload parsed as a known format, use that format's kind
+            // instead of SYSLOG, unless this is a genuine journalctl line.
+            if (inner.kind != LogEntry.Kind.JSON && inner.kind != LogEntry.Kind.LOGFMT
+                    && inner.kind != LogEntry.Kind.KLOG && inner.kind != LogEntry.Kind.AIRFLOW
+                    && inner.kind != LogEntry.Kind.LOG4J) {
+                return LogEntry.structured(inner.kind, rest, timestamp, level, message, requestId, extras)
+                    .withSource(ident);
+            }
         } else {
             message = body;
             Matcher lv = SYSLOG_LEVEL.matcher(body);
@@ -445,15 +462,30 @@ final class LogParser {
     /**
      * Last-resort parser: timestamp at the start plus a level token nearby.
      *
-     * Only the level token is removed from the message; the rest is left intact
-     * rather than guessed at, because inventing structure we cannot verify is
-     * worse than showing the line as its author wrote it.
+     * If the text after the timestamp is itself a recognised format (JSON,
+     * logfmt, klog, etc.), parse it as that format and keep the leading
+     * timestamp. Only fall back to generic level extraction when the payload
+     * has no recognisable structure.
      */
     private LogEntry tryGeneric(String rest) {
         Matcher ts = GENERIC_TS.matcher(rest.strip());
         if (!ts.matches()) return null;
 
+        String timestamp = ts.group(1);
         String remainder = ts.group(2);
+
+        // First, try to parse the remainder as a structured format.
+        // This handles docker -t / kubectl --timestamps lines where the payload
+        // is logfmt, JSON, klog, etc. Prefer the leading timestamp (ingestion time)
+        // over the payload's timestamp, since the payload may only have a partial
+        // time (e.g., klog's HH:mm:ss) or a different clock.
+        LogEntry inner = tryFormats(remainder, false);
+        if (inner != null) {
+            return LogEntry.structured(inner.kind, rest, timestamp,
+                inner.level, inner.message, inner.requestId, inner.extras);
+        }
+
+        // Fallback: generic level token extraction.
         Matcher lv = GENERIC_LEVEL.matcher(remainder);
         // Require the level in the first stretch of the line: a "WARNING" buried
         // in prose 200 chars in is part of the message, not a severity field.
@@ -465,7 +497,7 @@ final class LogParser {
         // "subsys: error: boom" loses its level word and would read "subsys: : boom".
         message = message.replaceAll(":\\s+:", ":");
 
-        return logEntry(rest, ts.group(1), lv.group(1), null, null, message);
+        return logEntry(rest, timestamp, lv.group(1), null, null, message);
     }
 
     /** Shared construction for the positional (non key/value) formats. */
