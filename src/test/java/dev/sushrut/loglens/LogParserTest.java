@@ -165,6 +165,16 @@ class LogParserTest {
         }
 
         @Test
+        @DisplayName("klog with leading timestamp (docker -t / kubectl --timestamps)")
+        void klogWithLeadingTimestamp() {
+            LogEntry e = parser.parse("2026-01-01T00:00:00Z I0101 00:00:00.000000 1 main.go:1] started");
+            assertEquals(LogEntry.Kind.KLOG, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("started", e.message);
+            assertEquals("2026-01-01T00:00:00Z", e.timestamp);
+        }
+
+        @Test
         @DisplayName("logfmt key/value pairs become fields")
         void logfmt() {
             LogEntry e = parser.parse(
