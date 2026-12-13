@@ -79,6 +79,17 @@ jobs:
       - name: Build native image
         run: mvn -B -ntp -Pnative package
 
+      - name: Check binary version matches tag
+        shell: bash
+        run: |
+          bin="${{ matrix.binary }}"
+          expected="loglens ${{ needs.validate-version.outputs.version }}"
+          actual="$("$bin" --version | tr -d '\r')"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Binary version '$actual' does not match tag '$GITHUB_REF_NAME' (expected '$expected')"
+            exit 1
+          fi
+
       - name: Smoke-test the binary
         shell: bash
         run: |
