@@ -133,7 +133,7 @@ final class StatsCollector {
 
         sb.append('\n').append(ansi.dim(rule)).append('\n');
 
-        sb.append(ansi.bold(String.format("%,d lines", total)));
+        sb.append(ansi.bold(String.format("%,d %s", total, total == 1 ? "line" : "lines")));
         if (firstTimestamp != null && lastTimestamp != null) {
             sb.append(ansi.dim("  ·  " + shortTime(firstTimestamp) + " → " + shortTime(lastTimestamp)));
         }

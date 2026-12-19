@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StatsCollectorTest {
@@ -223,5 +224,16 @@ class StatsCollectorTest {
         // Should only show top 8 (counts 10 down to 3)
         assertEquals(8, counts.size());
         assertEquals(List.of(10, 9, 8, 7, 6, 5, 4, 3), counts);
+    }
+
+    @Test
+    @DisplayName("header uses singular 'line' when there is only one")
+    void headerSingularForOneLine() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:00Z\",\"level\":\"INFO\",\"message\":\"only one\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.contains("1 line"), out);
+        assertFalse(out.contains("1 lines"), out);
     }
 }
