@@ -196,6 +196,54 @@ class LogParserTest {
             LogEntry e = parser.parse("the connection = refused by upstream host and we gave up");
             assertEquals(LogEntry.Kind.PLAIN, e.kind);
         }
+
+        @Test
+        @DisplayName("docker -t style: leading timestamp then logfmt payload")
+        void leadingTimestampThenLogfmt() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z level=info msg=\"container started\" pod=web-1");
+            assertEquals(LogEntry.Kind.LOGFMT, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("container started", e.message);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp);
+            assertEquals("web-1", e.extras.get("pod"));
+        }
+
+        @Test
+        @DisplayName("leading timestamp then JSON payload (docker -t): generic matcher claims it")
+        void leadingTimestampThenJson() {
+            // docker -t emits "timestamp payload" with no host/ident, so SYSLOG
+            // should not match. The generic matcher handles this.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"pressure\",\"node\":\"web-1\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("pressure", e.message);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+            assertEquals("web-1", e.extras.get("node"));
+        }
+
+        @Test
+        @DisplayName("klog-style line: leading timestamp, then klog where ident could be mistaken for timestamp fragment")
+        void leadingTimestampThenKlog() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z E0815 00:00:00.123456 1 db.go:99] connection refused");
+            assertEquals(LogEntry.Kind.KLOG, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("connection refused", e.message);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp);
+        }
+
+        @Test
+        @DisplayName("JSON payload with its own timestamp: leading timestamp wins")
+        void jsonPayloadOwnTimestampLosesToLeading() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z {\"timestamp\":\"2026-08-15T10:30:00Z\",\"level\":\"info\",\"message\":\"payload clock differs\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("payload clock differs", e.message);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp, "leading timestamp wins over payload timestamp");
+        }
     }
 
     @Nested
