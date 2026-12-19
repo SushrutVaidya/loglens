@@ -255,14 +255,6 @@ final class LogParser {
             level = inner.level;
             message = inner.message;
             requestId = inner.requestId;
-            // If the payload parsed as a known format, use that format's kind
-            // instead of SYSLOG, unless this is a genuine journalctl line.
-            if (inner.kind != LogEntry.Kind.JSON && inner.kind != LogEntry.Kind.LOGFMT
-                    && inner.kind != LogEntry.Kind.KLOG && inner.kind != LogEntry.Kind.AIRFLOW
-                    && inner.kind != LogEntry.Kind.LOG4J) {
-                return LogEntry.structured(inner.kind, rest, timestamp, level, message, requestId, extras)
-                    .withSource(ident);
-            }
         } else {
             message = body;
             Matcher lv = SYSLOG_LEVEL.matcher(body);

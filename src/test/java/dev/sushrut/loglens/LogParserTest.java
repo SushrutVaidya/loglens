@@ -366,6 +366,46 @@ class LogParserTest {
         void bannerIsPlain() {
             assertEquals(LogEntry.Kind.PLAIN, parser.parse("-- Boot 1a2b3c4d5e6f --").kind);
         }
+
+        @Test
+        @DisplayName("syslog around a logfmt payload keeps SYSLOG kind and lifts payload fields")
+        void syslogWithLogfmtPayload() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z web-1 dockerd[812]: level=info msg=\"container started\" id=abc123");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("container started", e.message);
+            assertEquals("dockerd", e.source);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp);
+            assertEquals("abc123", e.extras.get("id"));
+            assertEquals("812", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog around a JSON payload keeps SYSLOG kind and lifts payload fields")
+        void syslogWithJsonPayload() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z web-1 myproc[123]: {\"level\":\"error\",\"message\":\"boom\",\"requestId\":\"req-1\"}");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("boom", e.message);
+            assertEquals("myproc", e.source);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+            assertEquals("req-1", e.requestId);
+            assertEquals("123", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog around plain text keeps SYSLOG kind and stays UNKNOWN without a level marker")
+        void syslogWithPlainPayload() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:02Z web-1 sshd[456]: connection closed from 192.0.2.10");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals(Level.UNKNOWN, e.level);
+            assertEquals("connection closed from 192.0.2.10", e.message);
+            assertEquals("sshd", e.source);
+            assertEquals("2026-08-15T09:00:02Z", e.timestamp);
+        }
     }
 
     @Nested
