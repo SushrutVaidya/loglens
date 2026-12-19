@@ -345,6 +345,19 @@ class LogParserTest {
             // The default field must remain an ordinary field when overridden.
             assertEquals("ignored", e.extras.get("requestId"));
         }
+
+        @Test
+        @DisplayName("regression: plain line with leading timestamp and level token still gets generic treatment")
+        void genericStillHandlesPlainLineWithTimestamp() {
+            // This line has a leading timestamp, a level token (ERROR), and a
+            // logfmt-style field (code=5). Before the fix, the generic matcher
+            // handled it. After the fix, it should still work the same way.
+            LogEntry e = parser.parse("2026-01-01T00:00:00Z ERROR something failed code=5");
+            assertEquals(LogEntry.Kind.LOG4J, e.kind, "generic fallback uses LOG4J kind");
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("something failed code=5", e.message);
+            assertEquals("2026-01-01T00:00:00Z", e.timestamp);
+        }
     }
 
     @Nested
