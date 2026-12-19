@@ -165,6 +165,16 @@ class LogParserTest {
         }
 
         @Test
+        @DisplayName("klog with leading timestamp (docker -t / kubectl --timestamps)")
+        void klogWithLeadingTimestamp() {
+            LogEntry e = parser.parse("2026-01-01T00:00:00Z I0101 00:00:00.000000 1 main.go:1] started");
+            assertEquals(LogEntry.Kind.KLOG, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("started", e.message);
+            assertEquals("2026-01-01T00:00:00Z", e.timestamp);
+        }
+
+        @Test
         @DisplayName("logfmt key/value pairs become fields")
         void logfmt() {
             LogEntry e = parser.parse(
@@ -185,6 +195,54 @@ class LogParserTest {
         void proseIsNotLogfmt() {
             LogEntry e = parser.parse("the connection = refused by upstream host and we gave up");
             assertEquals(LogEntry.Kind.PLAIN, e.kind);
+        }
+
+        @Test
+        @DisplayName("docker -t style: leading timestamp then logfmt payload")
+        void leadingTimestampThenLogfmt() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z level=info msg=\"container started\" pod=web-1");
+            assertEquals(LogEntry.Kind.LOGFMT, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("container started", e.message);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp);
+            assertEquals("web-1", e.extras.get("pod"));
+        }
+
+        @Test
+        @DisplayName("leading timestamp then JSON payload (docker -t): generic matcher claims it")
+        void leadingTimestampThenJson() {
+            // docker -t emits "timestamp payload" with no host/ident, so SYSLOG
+            // should not match. The generic matcher handles this.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"pressure\",\"node\":\"web-1\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("pressure", e.message);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+            assertEquals("web-1", e.extras.get("node"));
+        }
+
+        @Test
+        @DisplayName("klog-style line: leading timestamp, then klog where ident could be mistaken for timestamp fragment")
+        void leadingTimestampThenKlog() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z E0815 00:00:00.123456 1 db.go:99] connection refused");
+            assertEquals(LogEntry.Kind.KLOG, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("connection refused", e.message);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp);
+        }
+
+        @Test
+        @DisplayName("JSON payload with its own timestamp: leading timestamp wins")
+        void jsonPayloadOwnTimestampLosesToLeading() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z {\"timestamp\":\"2026-08-15T10:30:00Z\",\"level\":\"info\",\"message\":\"payload clock differs\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("payload clock differs", e.message);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp, "leading timestamp wins over payload timestamp");
         }
     }
 
@@ -286,6 +344,35 @@ class LogParserTest {
             assertEquals("zz", e.requestId);
             // The default field must remain an ordinary field when overridden.
             assertEquals("ignored", e.extras.get("requestId"));
+        }
+
+        @Test
+        @DisplayName("regression: plain line with leading timestamp and level token still gets generic treatment")
+        void genericStillHandlesPlainLineWithTimestamp() {
+            // This line has a leading timestamp, a level token (ERROR), and a
+            // logfmt-style field (code=5). Before the fix, the generic matcher
+            // handled it. After the fix, it should still work the same way.
+            LogEntry e = parser.parse("2026-01-01T00:00:00Z ERROR something failed code=5");
+            assertEquals(LogEntry.Kind.LOG4J, e.kind, "generic fallback uses LOG4J kind");
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("something failed code=5", e.message);
+            assertEquals("2026-01-01T00:00:00Z", e.timestamp);
+        }
+
+        @Test
+        @DisplayName("regression: timestamp, level token, and trailing key=value pairs keep the ERROR level")
+        void genericKeepsLevelWithTrailingPairs() {
+            // Reviewer-requested check: this exact line was parsed on main
+            // (f61959f) and on this branch — identical results (LOG4J kind,
+            // ERROR level), so the structured-payload changes did not regress
+            // the generic fallback. The remainder "ERROR failed code=5 retry=2"
+            // is not a structured format on its own (it does not open with
+            // key=), so tryGeneric falls through to level extraction as before.
+            LogEntry e = parser.parse("2026-01-01T00:00:00Z ERROR failed code=5 retry=2");
+            assertEquals(LogEntry.Kind.LOG4J, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("failed code=5 retry=2", e.message);
+            assertEquals("2026-01-01T00:00:00Z", e.timestamp);
         }
     }
 
@@ -389,6 +476,46 @@ class LogParserTest {
         @DisplayName("journalctl banner lines print verbatim")
         void bannerIsPlain() {
             assertEquals(LogEntry.Kind.PLAIN, parser.parse("-- Boot 1a2b3c4d5e6f --").kind);
+        }
+
+        @Test
+        @DisplayName("syslog around a logfmt payload keeps SYSLOG kind and lifts payload fields")
+        void syslogWithLogfmtPayload() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:00Z web-1 dockerd[812]: level=info msg=\"container started\" id=abc123");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals(Level.INFO, e.level);
+            assertEquals("container started", e.message);
+            assertEquals("dockerd", e.source);
+            assertEquals("2026-08-15T09:00:00Z", e.timestamp);
+            assertEquals("abc123", e.extras.get("id"));
+            assertEquals("812", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog around a JSON payload keeps SYSLOG kind and lifts payload fields")
+        void syslogWithJsonPayload() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z web-1 myproc[123]: {\"level\":\"error\",\"message\":\"boom\",\"requestId\":\"req-1\"}");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("boom", e.message);
+            assertEquals("myproc", e.source);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+            assertEquals("req-1", e.requestId);
+            assertEquals("123", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog around plain text keeps SYSLOG kind and stays UNKNOWN without a level marker")
+        void syslogWithPlainPayload() {
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:02Z web-1 sshd[456]: connection closed from 192.0.2.10");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals(Level.UNKNOWN, e.level);
+            assertEquals("connection closed from 192.0.2.10", e.message);
+            assertEquals("sshd", e.source);
+            assertEquals("2026-08-15T09:00:02Z", e.timestamp);
         }
     }
 
