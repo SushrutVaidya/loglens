@@ -358,6 +358,22 @@ class LogParserTest {
             assertEquals("something failed code=5", e.message);
             assertEquals("2026-01-01T00:00:00Z", e.timestamp);
         }
+
+        @Test
+        @DisplayName("regression: timestamp, level token, and trailing key=value pairs keep the ERROR level")
+        void genericKeepsLevelWithTrailingPairs() {
+            // Reviewer-requested check: this exact line was parsed on main
+            // (f61959f) and on this branch — identical results (LOG4J kind,
+            // ERROR level), so the structured-payload changes did not regress
+            // the generic fallback. The remainder "ERROR failed code=5 retry=2"
+            // is not a structured format on its own (it does not open with
+            // key=), so tryGeneric falls through to level extraction as before.
+            LogEntry e = parser.parse("2026-01-01T00:00:00Z ERROR failed code=5 retry=2");
+            assertEquals(LogEntry.Kind.LOG4J, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("failed code=5 retry=2", e.message);
+            assertEquals("2026-01-01T00:00:00Z", e.timestamp);
+        }
     }
 
     @Nested
