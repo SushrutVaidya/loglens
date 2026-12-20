@@ -225,6 +225,20 @@ class LogParserTest {
         }
 
         @Test
+        @DisplayName("leading timestamp then single-word JSON message (docker -t): parses as JSON")
+        void leadingTimestampThenSingleWordJson() {
+            // No space inside the JSON, so the syslog regex never splits it;
+            // the line still has to reach the JSON parser with its timestamp.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"pressure\",\"node\":\"web-1\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("pressure", e.message);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+            assertEquals("web-1", e.extras.get("node"));
+        }
+
+        @Test
         @DisplayName("klog-style line: leading timestamp, then klog where ident could be mistaken for timestamp fragment")
         void leadingTimestampThenKlog() {
             LogEntry e = parser.parse(
@@ -505,6 +519,22 @@ class LogParserTest {
             assertEquals("2026-08-15T09:00:01Z", e.timestamp);
             assertEquals("req-1", e.requestId);
             assertEquals("123", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("journald line with spaced JSON payload stays SYSLOG; the '{' host guard does not over-reject")
+        void journaldJsonPayloadWithSpacesStaysSyslog() {
+            // The host "host1" does not start with "{", so the docker -t brace
+            // guard must leave this genuine syslog/journald line alone even
+            // though the JSON payload contains spaces.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01+0000 host1 appd[101]: {\"level\":\"warn\",\"message\":\"disk pressure\"}");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals("appd", e.source);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("disk pressure", e.message);
+            assertEquals("2026-08-15T09:00:01+0000", e.timestamp);
+            assertEquals("101", e.extras.get("pid"));
         }
 
         @Test
