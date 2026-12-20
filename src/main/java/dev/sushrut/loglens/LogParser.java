@@ -246,6 +246,22 @@ final class LogParser {
             return null;
         }
 
+        // Reject docker -t / kubectl --timestamps lines with a JSON payload.
+        // The syslog regex splits at the first space inside the JSON, reading
+        // the fragment before it as host and ident. Detect this by checking if
+        // the host starts with "{" or the full remainder (timestamp + rest)
+        // parses as JSON.
+        String host = m.group(2);
+        if (host != null && host.startsWith("{")) {
+            return null;
+        }
+        // Also try parsing the full remainder as JSON (handles edge cases where
+        // the split point differs but the line is still "timestamp + JSON").
+        LogEntry asJson = tryJson(rest);
+        if (asJson != null) {
+            return null;
+        }
+
         Map<String, Object> extras = new LinkedHashMap<>();
         Level level;
         String message;

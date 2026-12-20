@@ -210,15 +210,16 @@ class LogParserTest {
         }
 
         @Test
-        @DisplayName("leading timestamp then JSON payload (docker -t): generic matcher claims it")
+        @DisplayName("leading timestamp then JSON payload with spaces (docker -t): parses as JSON")
         void leadingTimestampThenJson() {
-            // docker -t emits "timestamp payload" with no host/ident, so SYSLOG
-            // should not match. The generic matcher handles this.
+            // docker -t emits "timestamp payload" with no host/ident. The syslog
+            // regex used to split at the first space inside the JSON and misparse
+            // it; the guard now rejects those lines so they reach the JSON parser.
             LogEntry e = parser.parse(
-                "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"pressure\",\"node\":\"web-1\"}");
+                "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"disk pressure\",\"node\":\"web-1\"}");
             assertEquals(LogEntry.Kind.JSON, e.kind);
             assertEquals(Level.WARN, e.level);
-            assertEquals("pressure", e.message);
+            assertEquals("disk pressure", e.message);
             assertEquals("2026-08-15T09:00:01Z", e.timestamp);
             assertEquals("web-1", e.extras.get("node"));
         }
