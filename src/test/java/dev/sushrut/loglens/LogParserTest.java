@@ -538,11 +538,12 @@ class LogParserTest {
         }
 
         @Test
-        @DisplayName("journald line with spaced JSON payload stays SYSLOG; the '{' host guard does not over-reject")
+        @DisplayName("journald line with spaced JSON payload stays SYSLOG; the JSON guard does not over-reject")
         void journaldJsonPayloadWithSpacesStaysSyslog() {
-            // The host "host1" does not start with "{", so the docker -t brace
-            // guard must leave this genuine syslog/journald line alone even
-            // though the JSON payload contains spaces.
+            // The text after the timestamp is "host1 appd[101]: {...}", which
+            // is not JSON, so the docker -t guard must leave this genuine
+            // syslog/journald line alone even though the payload contains
+            // spaces.
             LogEntry e = parser.parse(
                 "2026-08-15T09:00:01+0000 host1 appd[101]: {\"level\":\"warn\",\"message\":\"disk pressure\"}");
             assertEquals(LogEntry.Kind.SYSLOG, e.kind);
@@ -551,6 +552,23 @@ class LogParserTest {
             assertEquals("disk pressure", e.message);
             assertEquals("2026-08-15T09:00:01+0000", e.timestamp);
             assertEquals("101", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog with a placeholder brace host stays SYSLOG; only JSON payloads are rejected")
+        void syslogPlaceholderBraceHostStaysSyslog() {
+            // The host "{unknown}" starts with a brace, but the text after the
+            // timestamp is not JSON, so this genuine classic-syslog line must
+            // keep its kind, source, pid and level instead of degrading to
+            // plain text (the generic matcher cannot take a month-name
+            // timestamp).
+            LogEntry e = parser.parse("Nov 24 10:22:01 {unknown} sshd[123]: <warn> test");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals("sshd", e.source);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("<warn> test", e.message);
+            assertEquals("Nov 24 10:22:01", e.timestamp);
+            assertEquals("123", e.extras.get("pid"));
         }
 
         @Test
