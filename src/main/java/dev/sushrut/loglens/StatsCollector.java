@@ -52,6 +52,7 @@ final class StatsCollector {
 
     private long total;
     private long unparsed;
+    private long unknownLevel;
     private final Map<Level, Long> byLevel = new LinkedHashMap<>();
     private final Map<String, ServiceEntry> byService = new LinkedHashMap<>();
     private final Map<String, Pattern> problemPatterns = new LinkedHashMap<>();
@@ -73,6 +74,7 @@ final class StatsCollector {
         }
 
         byLevel.merge(e.level, 1L, Long::sum);
+        if (e.level == Level.UNKNOWN) unknownLevel++;
 
         String service = serviceOf(e);
         if (service != null) {
@@ -155,6 +157,12 @@ final class StatsCollector {
                 case INFO -> ansi.green(cell);
                 default -> ansi.dim(cell);
             }).append("   ");
+        }
+        if (unknownLevel > 0) {
+            levels.append(ansi.dim(String.format("other %,d   ", unknownLevel)));
+        }
+        if (unparsed > 0) {
+            levels.append(ansi.dim(String.format("unparsed %,d", unparsed)));
         }
         if (levels.length() > 0) sb.append(levels).append('\n');
 
