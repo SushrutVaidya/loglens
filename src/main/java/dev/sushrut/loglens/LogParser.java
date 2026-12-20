@@ -1,5 +1,6 @@
 package dev.sushrut.loglens;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -246,6 +247,17 @@ final class LogParser {
             return null;
         }
 
+        // Reject docker -t / kubectl --timestamps lines with a JSON payload.
+        // The syslog regex splits at the first space inside the JSON, reading
+        // the fragment before it as host. Only reject when the text after the
+        // timestamp is exactly one JSON object with nothing trailing: a
+        // placeholder host such as "{unknown}" or "{}" on a genuine syslog line
+        // must keep its source, pid and level.
+        String stripped = rest.strip();
+        if (isSingleJsonObject(stripped.substring(timestamp.length()).strip())) {
+            return null;
+        }
+
         Map<String, Object> extras = new LinkedHashMap<>();
         Level level;
         String message;
@@ -268,6 +280,21 @@ final class LogParser {
 
         return LogEntry.structured(LogEntry.Kind.SYSLOG, rest, timestamp, level, message, requestId, extras)
             .withSource(ident);
+    }
+
+    /**
+     * True when text is exactly one JSON object and nothing else. Trailing
+     * tokens make it fail: "{} sshd[123]: test" is not a JSON payload.
+     */
+    private static boolean isSingleJsonObject(String text) {
+        try {
+            JsonNode node = MAPPER.readerFor(JsonNode.class)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue(text);
+            return node != null && node.isObject();
+        } catch (Exception notJson) {
+            return false;
+        }
     }
 
     // ---- JSON ---------------------------------------------------------------
@@ -475,8 +502,15 @@ final class LogParser {
         // time (e.g., klog's HH:mm:ss) or a different clock.
         LogEntry inner = tryFormats(remainder, false);
         if (inner != null) {
-            return LogEntry.structured(inner.kind, rest, timestamp,
+            LogEntry entry = LogEntry.structured(inner.kind, rest, timestamp,
                 inner.level, inner.message, inner.requestId, inner.extras);
+            // Carry the payload's source (e.g. journald's SYSLOG_IDENTIFIER)
+            // through to the entry; without it --where and the by-source stats
+            // would miss these lines.
+            if (inner.source != null) {
+                entry = entry.withSource(inner.source);
+            }
+            return entry;
         }
 
         // Fallback: generic level token extraction.

@@ -210,10 +210,25 @@ class LogParserTest {
         }
 
         @Test
-        @DisplayName("leading timestamp then JSON payload (docker -t): generic matcher claims it")
+        @DisplayName("leading timestamp then JSON payload with spaces (docker -t): parses as JSON")
         void leadingTimestampThenJson() {
-            // docker -t emits "timestamp payload" with no host/ident, so SYSLOG
-            // should not match. The generic matcher handles this.
+            // docker -t emits "timestamp payload" with no host/ident. The syslog
+            // regex used to split at the first space inside the JSON and misparse
+            // it; the guard now rejects those lines so they reach the JSON parser.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"disk pressure\",\"node\":\"web-1\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("disk pressure", e.message);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+            assertEquals("web-1", e.extras.get("node"));
+        }
+
+        @Test
+        @DisplayName("leading timestamp then single-word JSON message (docker -t): parses as JSON")
+        void leadingTimestampThenSingleWordJson() {
+            // No space inside the JSON, so the syslog regex never splits it;
+            // the line still has to reach the JSON parser with its timestamp.
             LogEntry e = parser.parse(
                 "2026-08-15T09:00:01Z {\"level\":\"warn\",\"message\":\"pressure\",\"node\":\"web-1\"}");
             assertEquals(LogEntry.Kind.JSON, e.kind);
@@ -221,6 +236,22 @@ class LogParserTest {
             assertEquals("pressure", e.message);
             assertEquals("2026-08-15T09:00:01Z", e.timestamp);
             assertEquals("web-1", e.extras.get("node"));
+        }
+
+        @Test
+        @DisplayName("docker -t journald JSON keeps its source through the generic fallback")
+        void genericFallbackKeepsJsonSource() {
+            // The brace guard routes this to tryGeneric; the JSON parser lifts
+            // SYSLOG_IDENTIFIER into the source and maps PRIORITY 3 to ERROR.
+            // The source must survive the generic entry construction, or
+            // --where and the by-source stats miss the line.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z {\"MESSAGE\":\"disk pressure\",\"PRIORITY\":\"3\",\"SYSLOG_IDENTIFIER\":\"sshd\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("disk pressure", e.message);
+            assertEquals("sshd", e.source);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
         }
 
         @Test
@@ -503,6 +534,56 @@ class LogParserTest {
             assertEquals("myproc", e.source);
             assertEquals("2026-08-15T09:00:01Z", e.timestamp);
             assertEquals("req-1", e.requestId);
+            assertEquals("123", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("journald line with spaced JSON payload stays SYSLOG; the JSON guard does not over-reject")
+        void journaldJsonPayloadWithSpacesStaysSyslog() {
+            // The text after the timestamp is "host1 appd[101]: {...}", which
+            // is not JSON, so the docker -t guard must leave this genuine
+            // syslog/journald line alone even though the payload contains
+            // spaces.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01+0000 host1 appd[101]: {\"level\":\"warn\",\"message\":\"disk pressure\"}");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals("appd", e.source);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("disk pressure", e.message);
+            assertEquals("2026-08-15T09:00:01+0000", e.timestamp);
+            assertEquals("101", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog with a placeholder brace host stays SYSLOG; only JSON payloads are rejected")
+        void syslogPlaceholderBraceHostStaysSyslog() {
+            // The host "{unknown}" starts with a brace, but the text after the
+            // timestamp is not JSON, so this genuine classic-syslog line must
+            // keep its kind, source, pid and level instead of degrading to
+            // plain text (the generic matcher cannot take a month-name
+            // timestamp).
+            LogEntry e = parser.parse("Nov 24 10:22:01 {unknown} sshd[123]: <warn> test");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals("sshd", e.source);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("<warn> test", e.message);
+            assertEquals("Nov 24 10:22:01", e.timestamp);
+            assertEquals("123", e.extras.get("pid"));
+        }
+
+        @Test
+        @DisplayName("syslog with an empty brace host stays SYSLOG; '{}' plus trailing text is not a JSON payload")
+        void syslogEmptyBraceHostStaysSyslog() {
+            // The host "{}" starts with a brace, but "{} sshd[123]: <warn> test"
+            // is not a single JSON object — trailing tokens must make the guard
+            // reject it — so this genuine syslog line keeps its kind, source
+            // and level instead of degrading to plain text.
+            LogEntry e = parser.parse("Nov 24 10:22:01 {} sshd[123]: <warn> test");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals("sshd", e.source);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("<warn> test", e.message);
+            assertEquals("Nov 24 10:22:01", e.timestamp);
             assertEquals("123", e.extras.get("pid"));
         }
 
