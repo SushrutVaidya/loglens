@@ -236,4 +236,42 @@ class StatsCollectorTest {
         assertTrue(out.contains("1 line"), out);
         assertFalse(out.contains("1 lines"), out);
     }
+
+    @Test
+    @DisplayName("truncate cuts at the last word boundary, never mid-word")
+    void truncateCutsAtWordBoundary() {
+        // A hard cut at 19 characters would land inside "refused".
+        assertEquals("connection refused…",
+            StatsCollector.truncate("connection refused by remote host", 20));
+        // Strings that fit pass through untouched.
+        assertEquals("connection refused", StatsCollector.truncate("connection refused", 20));
+    }
+
+    @Test
+    @DisplayName("truncate never splits a key=value token")
+    void truncateNeverSplitsKeyValueToken() {
+        // The window ends inside type=PhysicalInterface; the whole token must
+        // be dropped rather than shown halved.
+        String out = StatsCollector.truncate("retry failed type=PhysicalInterface device=eth0 port=16", 24);
+        assertEquals("retry failed…", out);
+        assertFalse(out.contains("Physic"), out);
+    }
+
+    @Test
+    @DisplayName("truncate backs up past a quoted value instead of splitting it")
+    void truncateBacksUpPastQuotedValue() {
+        // A hard cut at 23 characters would land right after msg=, splitting
+        // the quoted value; the boundary before msg= keeps it intact.
+        String out = StatsCollector.truncate("node web-1 reported msg=\"disk pressure detected\" ok", 24);
+        assertEquals("node web-1 reported…", out);
+        assertFalse(out.contains("msg="), out);
+    }
+
+    @Test
+    @DisplayName("truncate hard-cuts a single token longer than the window")
+    void truncateHardCutsOversizedSingleToken() {
+        // No whitespace boundary exists inside the window; the hard cut is
+        // the only option and still ends with the ellipsis.
+        assertEquals("supercali…", StatsCollector.truncate("supercalifragilistic", 10));
+    }
 }
