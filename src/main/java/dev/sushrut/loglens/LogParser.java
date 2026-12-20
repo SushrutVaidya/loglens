@@ -483,8 +483,15 @@ final class LogParser {
         // time (e.g., klog's HH:mm:ss) or a different clock.
         LogEntry inner = tryFormats(remainder, false);
         if (inner != null) {
-            return LogEntry.structured(inner.kind, rest, timestamp,
+            LogEntry entry = LogEntry.structured(inner.kind, rest, timestamp,
                 inner.level, inner.message, inner.requestId, inner.extras);
+            // Carry the payload's source (e.g. journald's SYSLOG_IDENTIFIER)
+            // through to the entry; without it --where and the by-source stats
+            // would miss these lines.
+            if (inner.source != null) {
+                entry = entry.withSource(inner.source);
+            }
+            return entry;
         }
 
         // Fallback: generic level token extraction.

@@ -239,6 +239,22 @@ class LogParserTest {
         }
 
         @Test
+        @DisplayName("docker -t journald JSON keeps its source through the generic fallback")
+        void genericFallbackKeepsJsonSource() {
+            // The brace guard routes this to tryGeneric; the JSON parser lifts
+            // SYSLOG_IDENTIFIER into the source and maps PRIORITY 3 to ERROR.
+            // The source must survive the generic entry construction, or
+            // --where and the by-source stats miss the line.
+            LogEntry e = parser.parse(
+                "2026-08-15T09:00:01Z {\"MESSAGE\":\"disk pressure\",\"PRIORITY\":\"3\",\"SYSLOG_IDENTIFIER\":\"sshd\"}");
+            assertEquals(LogEntry.Kind.JSON, e.kind);
+            assertEquals(Level.ERROR, e.level);
+            assertEquals("disk pressure", e.message);
+            assertEquals("sshd", e.source);
+            assertEquals("2026-08-15T09:00:01Z", e.timestamp);
+        }
+
+        @Test
         @DisplayName("klog-style line: leading timestamp, then klog where ident could be mistaken for timestamp fragment")
         void leadingTimestampThenKlog() {
             LogEntry e = parser.parse(
