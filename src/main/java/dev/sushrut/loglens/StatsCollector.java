@@ -183,7 +183,8 @@ final class StatsCollector {
                     default -> ansi.dim("     ");
                 };
                 sb.append(String.format("  %s%s  %s%n",
-                    ansi.bold(String.format("%6d× ", p.count)), badge, truncate(p.example, 78)));
+                    ansi.bold(String.format("%6d× ", p.count)), badge,
+                    truncate(p.example, problemExampleLimit())));
             }
             if (ranked.size() > 8) {
                 sb.append(ansi.dim(String.format("  … and %d more%n", ranked.size() - 8)));
@@ -211,8 +212,53 @@ final class StatsCollector {
         return LogRenderer.shortTime(ts);
     }
 
-    private static String truncate(String s, int max) {
+    /**
+     * Width limit for problem examples. Java cannot query a terminal width
+     * without a TTY library, so the only signal used here is an exported
+     * COLUMNS variable; when it is absent or implausible, keep the
+     * historical default.
+     */
+    static int problemExampleLimit() {
+        String cols = System.getenv("COLUMNS");
+        if (cols != null) {
+            try {
+                int width = Integer.parseInt(cols.strip());
+                if (width >= 40 && width <= 400) {
+                    // Visible prefix before the example: two spaces, the
+                    // "%6d× " counter, the five-column severity badge and two
+                    // more spaces (16 columns).
+                    return Math.max(40, width - 16);
+                }
+            } catch (NumberFormatException ignored) {
+                // Not a number; fall back to the default below.
+            }
+        }
+        return 78;
+    }
+
+    /**
+     * Single-line truncation with an ellipsis. The cut lands on the last
+     * whitespace boundary inside the window that is not inside a quoted
+     * "key=value" value, so neither a word nor a token is split; a single
+     * token longer than the window has no safe boundary and is hard-cut.
+     * Package-private for tests.
+     */
+    static String truncate(String s, int max) {
         String oneLine = s.replace('\n', ' ').strip();
-        return oneLine.length() <= max ? oneLine : oneLine.substring(0, max - 1) + "…";
+        if (oneLine.length() <= max) {
+            return oneLine;
+        }
+        int end = Math.min(max - 1, oneLine.length());
+        int cut = end;
+        boolean inQuotes = false;
+        for (int i = 0; i < end; i++) {
+            char c = oneLine.charAt(i);
+            if (c == '"') {
+                inQuotes = !inQuotes;
+            } else if (Character.isWhitespace(c) && !inQuotes) {
+                cut = i;
+            }
+        }
+        return oneLine.substring(0, cut) + "…";
     }
 }
