@@ -572,6 +572,22 @@ class LogParserTest {
         }
 
         @Test
+        @DisplayName("syslog with an empty brace host stays SYSLOG; '{}' plus trailing text is not a JSON payload")
+        void syslogEmptyBraceHostStaysSyslog() {
+            // The host "{}" starts with a brace, but "{} sshd[123]: <warn> test"
+            // is not a single JSON object — trailing tokens must make the guard
+            // reject it — so this genuine syslog line keeps its kind, source
+            // and level instead of degrading to plain text.
+            LogEntry e = parser.parse("Nov 24 10:22:01 {} sshd[123]: <warn> test");
+            assertEquals(LogEntry.Kind.SYSLOG, e.kind);
+            assertEquals("sshd", e.source);
+            assertEquals(Level.WARN, e.level);
+            assertEquals("<warn> test", e.message);
+            assertEquals("Nov 24 10:22:01", e.timestamp);
+            assertEquals("123", e.extras.get("pid"));
+        }
+
+        @Test
         @DisplayName("syslog around plain text keeps SYSLOG kind and stays UNKNOWN without a level marker")
         void syslogWithPlainPayload() {
             LogEntry e = parser.parse(

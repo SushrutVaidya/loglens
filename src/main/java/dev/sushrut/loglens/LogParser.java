@@ -1,5 +1,6 @@
 package dev.sushrut.loglens;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -249,10 +250,11 @@ final class LogParser {
         // Reject docker -t / kubectl --timestamps lines with a JSON payload.
         // The syslog regex splits at the first space inside the JSON, reading
         // the fragment before it as host. Only reject when the text after the
-        // timestamp is itself JSON: a placeholder host such as "{unknown}" on
-        // a genuine syslog line must keep its source, pid and level.
+        // timestamp is exactly one JSON object with nothing trailing: a
+        // placeholder host such as "{unknown}" or "{}" on a genuine syslog line
+        // must keep its source, pid and level.
         String stripped = rest.strip();
-        if (tryJson(stripped.substring(timestamp.length()).strip()) != null) {
+        if (isSingleJsonObject(stripped.substring(timestamp.length()).strip())) {
             return null;
         }
 
@@ -278,6 +280,21 @@ final class LogParser {
 
         return LogEntry.structured(LogEntry.Kind.SYSLOG, rest, timestamp, level, message, requestId, extras)
             .withSource(ident);
+    }
+
+    /**
+     * True when text is exactly one JSON object and nothing else. Trailing
+     * tokens make it fail: "{} sshd[123]: test" is not a JSON payload.
+     */
+    private static boolean isSingleJsonObject(String text) {
+        try {
+            JsonNode node = MAPPER.readerFor(JsonNode.class)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue(text);
+            return node != null && node.isObject();
+        } catch (Exception notJson) {
+            return false;
+        }
     }
 
     // ---- JSON ---------------------------------------------------------------
