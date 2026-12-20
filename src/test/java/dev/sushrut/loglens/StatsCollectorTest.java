@@ -236,4 +236,59 @@ class StatsCollectorTest {
         assertTrue(out.contains("1 line"), out);
         assertFalse(out.contains("1 lines"), out);
     }
+
+    @Test
+    @DisplayName("level row shows 'other N' for lines with no level, sums to header total")
+    void levelRowShowsOtherForUnleveled() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:00Z\",\"level\":\"ERROR\",\"message\":\"err\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"level\":\"INFO\",\"message\":\"info\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:02Z\",\"message\":\"no level\"}"));
+        stats.add(parser.parse("plain line with no structure"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.contains("ERROR 1"), out);
+        assertTrue(out.contains("INFO 1"), out);
+        assertTrue(out.contains("other 1"), out);
+        assertTrue(out.contains("unparsed 1"), out);
+        // The row should sum to 4 (the header total)
+        Pattern levelPattern = Pattern.compile("(ERROR|WARN|INFO|DEBUG|TRACE)\\s+(\\d+)|other\\s+(\\d+)|unparsed\\s+(\\d+)");
+        Matcher m = levelPattern.matcher(out);
+        int sum = 0;
+        while (m.find()) {
+            if (m.group(2) != null) sum += Integer.parseInt(m.group(2));
+            if (m.group(3) != null) sum += Integer.parseInt(m.group(3));
+            if (m.group(4) != null) sum += Integer.parseInt(m.group(4));
+        }
+        assertEquals(4, sum, "level row should sum to header total");
+    }
+
+    @Test
+    @DisplayName("level row shows only 'other' and 'unparsed' when no lines have levels")
+    void levelRowWhenAllUnleveled() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:00Z\",\"message\":\"no level one\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"message\":\"no level two\"}"));
+        stats.add(parser.parse("plain line one"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertFalse(out.contains("ERROR"), out);
+        assertFalse(out.contains("INFO"), out);
+        assertTrue(out.contains("other 2"), out);
+        assertTrue(out.contains("unparsed 1"), out);
+    }
+
+    @Test
+    @DisplayName("level row omits 'other' when no lines lack a level")
+    void levelRowOmitsOtherWhenAllLeveled() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:00Z\",\"level\":\"ERROR\",\"message\":\"err\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"level\":\"WARN\",\"message\":\"warn\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.contains("ERROR 1"), out);
+        assertTrue(out.contains("WARN 1"), out);
+        assertFalse(out.contains("other"), out);
+        assertFalse(out.contains("unparsed"), out);
+    }
 }
