@@ -57,7 +57,7 @@ class StatsCollectorTest {
         Matcher m = p.matcher(out);
         var problems = new java.util.ArrayList<String>();
         while (m.find()) {
-            problems.add(m.group(2) + " " + m.group(3));
+            problems.add(m.group(2) + " " + stripWhen(m.group(3)));
         }
 
         // Expected: ERROR first (higher severity), then within ERROR by first-seen,
@@ -83,7 +83,7 @@ class StatsCollectorTest {
         Matcher m = p.matcher(out);
         var problems = new java.util.ArrayList<String>();
         while (m.find()) {
-            problems.add(m.group(3));
+            problems.add(stripWhen(m.group(3)));
         }
 
         assertEquals(2, problems.size());
@@ -143,8 +143,8 @@ class StatsCollectorTest {
         }
         Matcher m1 = p.matcher(out1);
         Matcher m2 = p.matcher(out2);
-        while (m1.find()) probs1.add(m1.group(3));
-        while (m2.find()) probs2.add(m2.group(3));
+        while (m1.find()) probs1.add(stripWhen(m1.group(3)));
+        while (m2.find()) probs2.add(stripWhen(m2.group(3)));
 
         assertEquals(probs1, probs2);
     }
@@ -168,7 +168,7 @@ class StatsCollectorTest {
         var counts = new java.util.ArrayList<Integer>();
         while (m.find()) {
             counts.add(Integer.parseInt(m.group(1)));
-            problems.add(m.group(2) + " " + m.group(3));
+            problems.add(m.group(2) + " " + stripWhen(m.group(3)));
         }
 
         assertEquals(2, problems.size());
@@ -190,7 +190,7 @@ class StatsCollectorTest {
         var counts2 = new java.util.ArrayList<Integer>();
         while (m2.find()) {
             counts2.add(Integer.parseInt(m2.group(1)));
-            problems2.add(m2.group(3));
+            problems2.add(stripWhen(m2.group(3)));
         }
 
         assertEquals(3, problems2.size());
@@ -235,5 +235,80 @@ class StatsCollectorTest {
         String out = stats.render(Ansi.resolve(false));
         assertTrue(out.contains("1 line"), out);
         assertFalse(out.contains("1 lines"), out);
+    }
+
+    @Test
+    @DisplayName("problem line shows first and last seen time when a problem repeats")
+    void problemShowsFirstAndLastTime() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"level\":\"warn\",\"message\":\"disk pressure on web-1\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:05:30Z\",\"level\":\"warn\",\"message\":\"disk pressure on web-1\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        String line = problemLine(out, "disk pressure");
+        assertTrue(line.contains("2×"), out);
+        assertTrue(line.contains("09:00:01 → 09:05:30"), out);
+    }
+
+    @Test
+    @DisplayName("problem line shows a single time when the problem was seen once")
+    void problemShowsSingleTimeWhenSeenOnce() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"level\":\"warn\",\"message\":\"disk pressure\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        String line = problemLine(out, "disk pressure");
+        assertTrue(line.contains("09:00:01"), out);
+        assertFalse(line.contains("→"), out);
+    }
+
+    @Test
+    @DisplayName("problem order is by count by default even when another problem started first")
+    void problemOrderIsCountByDefault() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"level\":\"warn\",\"message\":\"disk pressure\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:01:00Z\",\"level\":\"error\",\"message\":\"upstream refused\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:02:00Z\",\"level\":\"error\",\"message\":\"upstream refused\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.indexOf("upstream refused") < out.indexOf("disk pressure"), out);
+    }
+
+    @Test
+    @DisplayName("--sort-first-seen orders problems by when they were first seen")
+    void problemOrderFollowsFirstSeenWithFlag() {
+        StatsCollector stats = new StatsCollector();
+        stats.sortByFirstSeen = true;
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:00:01Z\",\"level\":\"warn\",\"message\":\"disk pressure\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:01:00Z\",\"level\":\"error\",\"message\":\"upstream refused\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:02:00Z\",\"level\":\"error\",\"message\":\"upstream refused\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.indexOf("disk pressure") < out.indexOf("upstream refused"), out);
+    }
+
+    @Test
+    @DisplayName("undated problem lines carry no time")
+    void undatedProblemShowsNoTime() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("{\"level\":\"warn\",\"message\":\"disk pressure\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        String line = problemLine(out, "disk pressure");
+        assertFalse(line.contains("→"), out);
+        assertFalse(line.matches(".*\\d{2}:\\d{2}:\\d{2}.*"), out);
+    }
+
+    /** Drop the trailing first/last-seen time from a problem row, for order-only assertions. */
+    private static String stripWhen(String row) {
+        return row.replaceFirst("\\s+\\d{2}:\\d{2}:\\d{2}( → \\d{2}:\\d{2}:\\d{2})?$", "");
+    }
+
+    /** The rendered problems-section line containing the given message fragment. */
+    private static String problemLine(String out, String fragment) {
+        return out.lines()
+            .filter(l -> l.contains(fragment))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("no line containing '" + fragment + "':\n" + out));
     }
 }
