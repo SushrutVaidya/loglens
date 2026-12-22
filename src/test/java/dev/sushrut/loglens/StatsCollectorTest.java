@@ -299,6 +299,96 @@ class StatsCollectorTest {
         assertFalse(line.matches(".*\\d{2}:\\d{2}:\\d{2}.*"), out);
     }
 
+    @Test
+    @DisplayName("undated occurrences count without replacing the grouped problem's dated endpoints")
+    void undatedOccurrencesPreserveGroupedTimeRange() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("""
+            {"level":"warn","message":"disk pressure on web-1"}"""));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:00:01Z","level":"warn","message":"disk pressure on web-2"}"""));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:01:00Z","level":"error","message":"upstream refused"}"""));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:05:30Z","level":"error","message":"disk pressure on web-3"}"""));
+        stats.add(parser.parse("""
+            {"level":"error","message":"disk pressure on web-4"}"""));
+
+        assertEquals(List.of(
+            "4× ERROR  disk pressure on web-3  09:00:01 → 09:05:30",
+            "1× ERROR  upstream refused  09:01:00"
+        ), problemRows(stats));
+    }
+
+    @Test
+    @DisplayName("recurrences within the same displayed second show one time")
+    void repeatedProblemWithinSameSecondShowsSingleTime() {
+        StatsCollector stats = new StatsCollector();
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:00:01.100Z","level":"error","message":"upstream refused"}"""));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:00:01.900Z","level":"error","message":"upstream refused"}"""));
+
+        assertEquals(List.of("2× ERROR  upstream refused  09:00:01"), problemRows(stats));
+    }
+
+    @Test
+    @DisplayName("chronological order compares clock times across formats, then uses count and insertion order")
+    void chronologicalOrderHandlesMixedFormatsAndTies() {
+        StatsCollector stats = new StatsCollector();
+        stats.sortByFirstSeen = true;
+        stats.add(parser.parse("""
+            {"level":"error","message":"missing timestamp"}"""));
+        stats.add(parser.parse("2026-08-15 09:05:00,100 ERROR org.apache.hadoop.X: upstream refused"));
+        stats.add(parser.parse("2026-08-15 09:00:01,100 WARN org.apache.hadoop.X: disk pressure"));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:00:01Z","level":"error","message":"cache unavailable"}"""));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:00:01Z","level":"warn","message":"queue stalled"}"""));
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:06:00Z","level":"warn","message":"queue stalled"}"""));
+        for (int i = 0; i < 2; i++) {
+            stats.add(parser.parse("""
+                {"level":"error","message":"missing timestamp"}"""));
+        }
+
+        assertEquals(List.of(
+            "2× WARN   queue stalled  09:00:01 → 09:06:00",
+            "1× WARN   disk pressure  09:00:01",
+            "1× ERROR  cache unavailable  09:00:01",
+            "1× ERROR  upstream refused  09:05:00",
+            "3× ERROR  missing timestamp"
+        ), problemRows(stats));
+    }
+
+    @Test
+    @DisplayName("chronological ranking selects the eight displayed problems before truncating")
+    void chronologicalOrderAppliesBeforeProblemLimit() {
+        StatsCollector stats = new StatsCollector();
+        stats.sortByFirstSeen = true;
+        List<String> newestFirst = List.of("upstream refused", "disk pressure", "cache unavailable",
+            "queue stalled", "connection lost", "volume full", "worker stopped", "request rejected");
+        for (int i = 0; i < newestFirst.size(); i++) {
+            stats.add(parser.parse("""
+                {"timestamp":"2026-08-15T09:00:0%dZ","level":"error","message":"%s"}"""
+                .formatted(newestFirst.size() - i, newestFirst.get(i))));
+        }
+        stats.add(parser.parse("""
+            {"timestamp":"2026-08-15T09:00:00Z","level":"error","message":"network unreachable"}"""));
+
+        List<String> rows = problemRows(stats);
+        assertEquals(8, rows.size(), rows.toString());
+        assertEquals("1× ERROR  network unreachable  09:00:00", rows.getFirst());
+        assertFalse(rows.stream().anyMatch(row -> row.contains("upstream refused")), rows.toString());
+    }
+
+    private static List<String> problemRows(StatsCollector stats) {
+        return stats.render(Ansi.resolve(false)).lines()
+            .map(String::strip)
+            .filter(row -> row.matches("\\d+× .*"))
+            .toList();
+    }
+
     /** Drop the trailing first/last-seen time from a problem row, for order-only assertions. */
     private static String stripWhen(String row) {
         return row.replaceFirst("\\s+\\d{2}:\\d{2}:\\d{2}( → \\d{2}:\\d{2}:\\d{2})?$", "");
