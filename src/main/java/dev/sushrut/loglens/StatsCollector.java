@@ -1,5 +1,10 @@
 package dev.sushrut.loglens;
 
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -182,12 +187,9 @@ final class StatsCollector {
             List<Pattern> ranked = new ArrayList<>(problemPatterns.values());
             if (sortByFirstSeen) {
                 // Chronological order tells the incident story: what broke first.
-                // The raw timestamp is the sort key: it keeps date, offset and
-                // fractional seconds, so same-format stamps (e.g. ISO) order
-                // correctly across midnight; shortTime stays display-only.
                 // Undated problems sort last; count and sequence keep it deterministic.
                 ranked.sort(Comparator
-                    .comparing((Pattern p) -> p.firstTime,
+                    .comparing((Pattern p) -> timeKey(p.firstTime),
                         Comparator.nullsLast(Comparator.naturalOrder()))
                     .thenComparingLong(p -> -p.count)
                     .thenComparingLong(p -> p.firstSeen));
@@ -237,6 +239,29 @@ final class StatsCollector {
 
     private static String shortTime(String ts) {
         return LogRenderer.shortTime(ts);
+    }
+
+    /**
+     * Sort key for --sort-first-seen: the timestamp reduced to a whole-second
+     * UTC instant ("2026-08-15T09:00:01Z"), so string order is chronological —
+     * across midnight, across timezones, and across the ISO and log4j/kafka
+     * spellings of the same clock time. Sub-second digits are dropped so two
+     * dialects that spell one instant differently still tie. Stamps without a
+     * resolvable date (syslog, klog) return null and sort last; count and
+     * insertion order then decide. shortTime stays display-only.
+     */
+    private static String timeKey(String firstTime) {
+        if (firstTime == null) return null;
+        String s = firstTime.trim().replace(' ', 'T').replace(',', '.');
+        try {
+            return OffsetDateTime.parse(s).toInstant().truncatedTo(ChronoUnit.SECONDS).toString();
+        } catch (DateTimeException noOffset) {
+            try {
+                return LocalDateTime.parse(s).toInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS).toString();
+            } catch (DateTimeException undated) {
+                return null;
+            }
+        }
     }
 
     private static String truncate(String s, int max) {
