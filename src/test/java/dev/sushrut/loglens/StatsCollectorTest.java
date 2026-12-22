@@ -271,6 +271,7 @@ class StatsCollectorTest {
         stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:02:00Z\",\"level\":\"error\",\"message\":\"upstream refused\"}"));
 
         String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.contains("upstream refused") && out.contains("disk pressure"), out);
         assertTrue(out.indexOf("upstream refused") < out.indexOf("disk pressure"), out);
     }
 
@@ -284,7 +285,22 @@ class StatsCollectorTest {
         stats.add(parser.parse("{\"timestamp\":\"2026-08-15T09:02:00Z\",\"level\":\"error\",\"message\":\"upstream refused\"}"));
 
         String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.contains("disk pressure") && out.contains("upstream refused"), out);
         assertTrue(out.indexOf("disk pressure") < out.indexOf("upstream refused"), out);
+    }
+
+    @Test
+    @DisplayName("--sort-first-seen orders problems across midnight, not just by clock time")
+    void problemOrderFollowsFirstSeenAcrossMidnight() {
+        StatsCollector stats = new StatsCollector();
+        stats.sortByFirstSeen = true;
+        // Insert the later event first: a clock-only key would rank 00:00:10 before 23:59:50.
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-16T00:00:10Z\",\"level\":\"error\",\"message\":\"payment declined\"}"));
+        stats.add(parser.parse("{\"timestamp\":\"2026-08-15T23:59:50Z\",\"level\":\"warn\",\"message\":\"disk pressure\"}"));
+
+        String out = stats.render(Ansi.resolve(false));
+        assertTrue(out.contains("disk pressure") && out.contains("payment declined"), out);
+        assertTrue(out.indexOf("disk pressure") < out.indexOf("payment declined"), out);
     }
 
     @Test

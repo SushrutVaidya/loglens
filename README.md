@@ -101,10 +101,10 @@ by source
   nginx-ingress                          2
 
 distinct problems (warn and above)
-       4× ERROR  Connection to 10.0.3.14:5432 timed out after 30012ms  10:22:31 → 10:24:12
-       2× ERROR  upstream connection refused  10:23:05 → 10:24:40
-       1× ERROR  Failed to sync pod  10:24:52
-       1× WARN   HikariPool-1 - Connection is not available, request timed out after 30000ms  10:23:58
+       4× ERROR  Connection to 10.0.3.14:5432 timed out after 30012ms  10:24:10 → 10:24:13
+       2× ERROR  upstream connection refused  10:24:15 → 10:24:16
+       1× ERROR  Failed to sync pod  10:24:17
+       1× WARN   HikariPool-1 - Connection is not available, request timed out after 30000ms  10:24:10
 
 errors peaked at 10:24 (6 in that minute)
 ────────────────────────────────────────────────────────────────

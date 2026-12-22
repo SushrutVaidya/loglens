@@ -182,9 +182,12 @@ final class StatsCollector {
             List<Pattern> ranked = new ArrayList<>(problemPatterns.values());
             if (sortByFirstSeen) {
                 // Chronological order tells the incident story: what broke first.
+                // The raw timestamp is the sort key: it keeps date, offset and
+                // fractional seconds, so same-format stamps (e.g. ISO) order
+                // correctly across midnight; shortTime stays display-only.
                 // Undated problems sort last; count and sequence keep it deterministic.
                 ranked.sort(Comparator
-                    .comparing((Pattern p) -> timeKey(p.firstTime),
+                    .comparing((Pattern p) -> p.firstTime,
                         Comparator.nullsLast(Comparator.naturalOrder()))
                     .thenComparingLong(p -> -p.count)
                     .thenComparingLong(p -> p.firstSeen));
@@ -234,11 +237,6 @@ final class StatsCollector {
 
     private static String shortTime(String ts) {
         return LogRenderer.shortTime(ts);
-    }
-
-    /** Sort key for first-seen order; null when the problem carries no timestamp. */
-    private static String timeKey(String firstTime) {
-        return firstTime == null ? null : shortTime(firstTime);
     }
 
     private static String truncate(String s, int max) {
