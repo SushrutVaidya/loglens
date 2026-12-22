@@ -96,6 +96,12 @@ public final class LogLens implements Callable<Integer> {
     )
     private boolean quiet;
 
+    @Option(
+        names = "--sort-first-seen",
+        description = "With --stats, order distinct problems by when they were first seen instead of by count."
+    )
+    private boolean sortFirstSeen;
+
     @Option(names = "--color", negatable = true,
         description = "Force colour on/off (default: on; disable with --no-color or NO_COLOR).")
     private Boolean color;
@@ -114,6 +120,7 @@ public final class LogLens implements Callable<Integer> {
         LogParser parser = new LogParser(traceField);
         String needle = grep == null ? null : grep.toLowerCase();
         StatsCollector collector = stats ? new StatsCollector() : null;
+        if (collector != null) collector.sortByFirstSeen = sortFirstSeen;
         boolean printLines = !(stats && quiet);
 
         // autoFlush so a piped `kubectl logs -f` shows lines as they arrive

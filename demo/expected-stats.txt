@@ -7,10 +7,10 @@ by source
   billing                                1
 
 distinct problems (warn and above)
-       1× ERROR  Exception in createBlockOutputStream
-       1× ERROR  Failed to sync pod
-       1× ERROR  payment declined
-       1× WARN   Watch died gracefully, restarting
+       1× ERROR  Exception in createBlockOutputStream  09:00:51
+       1× ERROR  Failed to sync pod  09:00:57
+       1× ERROR  payment declined  09:00:59
+       1× WARN   Watch died gracefully, restarting  09:00:55
 
 errors peaked at 09:00 (3 in that minute)
 ────────────────────────────────────────────────────────────────

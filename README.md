@@ -101,10 +101,10 @@ by source
   nginx-ingress                          2
 
 distinct problems (warn and above)
-       4× ERROR  Connection to 10.0.3.14:5432 timed out after 30012ms
-       2× ERROR  upstream connection refused
-       1× ERROR  Failed to sync pod
-       1× WARN   HikariPool-1 - Connection is not available, request timed out after 30000ms
+       4× ERROR  Connection to 10.0.3.14:5432 timed out after 30012ms  10:24:10 → 10:24:13
+       2× ERROR  upstream connection refused  10:24:15 → 10:24:16
+       1× ERROR  Failed to sync pod  10:24:17
+       1× WARN   HikariPool-1 - Connection is not available, request timed out after 30000ms  10:24:10
 
 errors peaked at 10:24 (6 in that minute)
 ────────────────────────────────────────────────────────────────
@@ -116,7 +116,7 @@ errors peaked at 10:24 (6 in that minute)
 
 ![loglens triaging an incident](docs/img/stats.gif)
 
-The question at 3am isn't "show me the lines", it's "what's actually broken". `--stats` counts by level and source, then collapses near-identical messages into distinct problems. Two timeouts that differ only by IP and duration are one finding, not two rows, so a wall of errors becomes a short list. It also tells you the minute errors peaked, which is where to point `--trace` next.
+The question at 3am isn't "show me the lines", it's "what's actually broken". `--stats` counts by level and source, then collapses near-identical messages into distinct problems. Two timeouts that differ only by IP and duration are one finding, not two rows, so a wall of errors becomes a short list. It also tells you the minute errors peaked, which is where to point `--trace` next. Every problem shows when it was first and last seen, so you can tell whether it is still happening, and `--sort-first-seen` reorders the list chronologically — what broke first, then what broke next.
 
 Drop `--quiet` to print the summary after the log lines instead of replacing them.
 

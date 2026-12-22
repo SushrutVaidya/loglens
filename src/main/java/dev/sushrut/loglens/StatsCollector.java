@@ -1,5 +1,10 @@
 package dev.sushrut.loglens;
 
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -29,6 +34,8 @@ final class StatsCollector {
         long count;
         Level worst = Level.UNKNOWN;
         long firstSeen; // lower = seen earlier
+        String firstTime; // timestamp of the first occurrence, null if undated
+        String lastTime;  // timestamp of the most recent occurrence, null if undated
 
         Pattern(String template, String example, long firstSeen) {
             this.template = template;
@@ -60,6 +67,8 @@ final class StatsCollector {
     private String firstTimestamp;
     private String lastTimestamp;
     private long sequence = 0; // global insertion counter for first-seen ordering
+    /** Set by --sort-first-seen: order problems by first-seen time instead of count. */
+    boolean sortByFirstSeen = false;
 
     void add(LogEntry e) {
         // Continuations are part of the entry above, not separate events —
@@ -96,6 +105,10 @@ final class StatsCollector {
             Pattern p = problemPatterns.computeIfAbsent(template,
                 key -> new Pattern(key, e.message, sequence++));
             p.count++;
+            if (e.timestamp != null) {
+                if (p.firstTime == null) p.firstTime = e.timestamp;
+                p.lastTime = e.timestamp;
+            }
             if (e.level.compareTo(p.worst) > 0) {
                 p.worst = e.level;
                 p.example = e.message;
@@ -172,18 +185,35 @@ final class StatsCollector {
         if (!problemPatterns.isEmpty()) {
             sb.append('\n').append(ansi.dim("distinct problems (warn and above)")).append('\n');
             List<Pattern> ranked = new ArrayList<>(problemPatterns.values());
-            ranked.sort(Comparator
-                .comparingLong((Pattern p) -> -p.count)                // count descending
-                .thenComparingInt(p -> -p.worst.ordinal())             // severity descending (FATAL=6, ERROR=5, WARN=4)
-                .thenComparingLong(p -> p.firstSeen));                 // first-seen ascending
+            if (sortByFirstSeen) {
+                // Chronological order tells the incident story: what broke first.
+                // Undated problems sort last; count and sequence keep it deterministic.
+                ranked.sort(Comparator
+                    .comparing((Pattern p) -> timeKey(p.firstTime),
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparingLong(p -> -p.count)
+                    .thenComparingLong(p -> p.firstSeen));
+            } else {
+                ranked.sort(Comparator
+                    .comparingLong((Pattern p) -> -p.count)            // count descending
+                    .thenComparingInt(p -> -p.worst.ordinal())         // severity descending (FATAL=6, ERROR=5, WARN=4)
+                    .thenComparingLong(p -> p.firstSeen));             // first-seen ascending
+            }
             for (Pattern p : ranked.subList(0, Math.min(8, ranked.size()))) {
                 String badge = switch (p.worst) {
                     case FATAL, ERROR -> ansi.red("ERROR");
                     case WARN -> ansi.yellow("WARN ");
                     default -> ansi.dim("     ");
                 };
-                sb.append(String.format("  %s%s  %s%n",
-                    ansi.bold(String.format("%6d× ", p.count)), badge, truncate(p.example, 78)));
+                String when = "";
+                if (p.firstTime != null) {
+                    String first = shortTime(p.firstTime);
+                    String last = shortTime(p.lastTime);
+                    when = first.equals(last) ? first : first + " → " + last;
+                }
+                sb.append(String.format("  %s%s  %s%s%n",
+                    ansi.bold(String.format("%6d× ", p.count)), badge, truncate(p.example, 78),
+                    when.isEmpty() ? "" : ansi.dim("  " + when)));
             }
             if (ranked.size() > 8) {
                 sb.append(ansi.dim(String.format("  … and %d more%n", ranked.size() - 8)));
@@ -209,6 +239,29 @@ final class StatsCollector {
 
     private static String shortTime(String ts) {
         return LogRenderer.shortTime(ts);
+    }
+
+    /**
+     * Sort key for --sort-first-seen: the timestamp reduced to a whole-second
+     * UTC instant ("2026-08-15T09:00:01Z"), so string order is chronological —
+     * across midnight, across timezones, and across the ISO and log4j/kafka
+     * spellings of the same clock time. Sub-second digits are dropped so two
+     * dialects that spell one instant differently still tie. Stamps without a
+     * resolvable date (syslog, klog) return null and sort last; count and
+     * insertion order then decide. shortTime stays display-only.
+     */
+    private static String timeKey(String firstTime) {
+        if (firstTime == null) return null;
+        String s = firstTime.trim().replace(' ', 'T').replace(',', '.');
+        try {
+            return OffsetDateTime.parse(s).toInstant().truncatedTo(ChronoUnit.SECONDS).toString();
+        } catch (DateTimeException noOffset) {
+            try {
+                return LocalDateTime.parse(s).toInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS).toString();
+            } catch (DateTimeException undated) {
+                return null;
+            }
+        }
     }
 
     private static String truncate(String s, int max) {
